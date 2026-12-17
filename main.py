@@ -1,395 +1,313 @@
-#!/usr/bin/env python3
-"""Deny Everything: The Cat on the Keyboard.
+"""Who, Me? The Dog Did It.
 
-Draws one 1024x1024 picture: a cat sitting on a keyboard, caught mid-crime,
-wearing an innocent denying face, one paw still planted on the keys while
-the monitor glows with the gibberish it just typed.
+One-frame cartoon: a grey tabby caught sitting on a keyboard, denying
+everything while the monitor behind it shows the gibberish it typed
+and blames the dog. Drawn at 2x and downscaled for smooth edges.
 """
+
 import math
 import os
-import sys
 
 from PIL import Image, ImageDraw, ImageFont
 
-SS = 2  # supersampling factor for smooth edges
+S = 2  # supersampling factor; design space is 1024x1024
 W = H = 1024
 
-INK = (38, 32, 48)
+INK = (34, 32, 48)
+BG_TOP = (38, 84, 124)
+BG_BOT = (24, 52, 88)
+DESK = (112, 72, 44)
+DESK_EDGE = (84, 52, 32)
+SCREEN = (240, 248, 255)
+SCREEN_BAR = (52, 110, 190)
+GREY = (150, 156, 168)
+GREY_DARK = (104, 110, 124)
+GREY_LIGHT = (196, 200, 210)
+CREAM = (246, 240, 226)
+PINK = (244, 140, 160)
+RED = (214, 40, 48)
+YELLOW = (255, 205, 64)
+BLUE_DROP = (96, 196, 255)
+WHITE = (255, 255, 255)
 
 
 def font(size):
-    try:
-        return ImageFont.load_default(size=size * SS)
-    except TypeError:
-        return ImageFont.load_default()
+    return ImageFont.load_default(size=int(size * S))
 
 
-def sc(box):
-    return [v * SS for v in box]
+class Canvas:
+    """Thin wrapper so every coordinate is written in 1024-space."""
+
+    def __init__(self):
+        self.img = Image.new("RGB", (W * S, H * S), BG_BOT)
+        self.d = ImageDraw.Draw(self.img, "RGBA")
+
+    @staticmethod
+    def box(b):
+        return [v * S for v in b]
+
+    @staticmethod
+    def pts(p):
+        return [(x * S, y * S) for x, y in p]
+
+    def ellipse(self, b, fill=None, outline=None, width=1):
+        self.d.ellipse(self.box(b), fill=fill, outline=outline,
+                       width=int(width * S))
+
+    def circle(self, cx, cy, r, fill=None, outline=None, width=1):
+        self.ellipse([cx - r, cy - r, cx + r, cy + r], fill, outline, width)
+
+    def rect(self, b, fill=None, outline=None, width=1):
+        self.d.rectangle(self.box(b), fill=fill, outline=outline,
+                         width=int(width * S))
+
+    def rrect(self, b, radius, fill=None, outline=None, width=1):
+        self.d.rounded_rectangle(self.box(b), radius=radius * S, fill=fill,
+                                 outline=outline, width=int(width * S))
+
+    def poly(self, p, fill=None, outline=None, width=1):
+        self.d.polygon(self.pts(p), fill=fill)
+        if outline:
+            self.line(p + [p[0]], fill=outline, width=width, joint="curve")
+
+    def line(self, p, fill=INK, width=4, joint=None):
+        self.d.line(self.pts(p), fill=fill, width=int(width * S), joint=joint)
+
+    def arc(self, b, start, end, fill=INK, width=5):
+        self.d.arc(self.box(b), start, end, fill=fill, width=int(width * S))
+
+    def text(self, xy, s, size, fill=INK, anchor="la", stroke=0,
+             stroke_fill=WHITE):
+        self.d.text((xy[0] * S, xy[1] * S), s, font=font(size), fill=fill,
+                    anchor=anchor, stroke_width=int(stroke * S),
+                    stroke_fill=stroke_fill)
+
+    def text_width(self, s, size):
+        return self.d.textlength(s, font=font(size)) / S
 
 
-def rr(d, box, radius, **kw):
-    d.rounded_rectangle(sc(box), radius=radius * SS, **kw)
+def draw_background(c):
+    # Vertical gradient wall.
+    for y in range(H):
+        t = y / H
+        col = tuple(int(BG_TOP[i] + (BG_BOT[i] - BG_TOP[i]) * t)
+                    for i in range(3))
+        c.rect([0, y, W, y + 1], fill=col)
+    # Soft spotlight glow behind the cat.
+    for r, alpha in [(430, 26), (360, 34), (290, 44)]:
+        c.ellipse([360 - r, 430 - r, 360 + r, 430 + r],
+                  fill=(255, 236, 170, alpha))
+    # A few wall sparkles / alarm marks.
+    for cx, cy, r in [(86, 300, 16), (950, 640, 14), (70, 560, 12)]:
+        c.line([(cx - r, cy), (cx + r, cy)], fill=YELLOW, width=7)
+        c.line([(cx, cy - r), (cx, cy + r)], fill=YELLOW, width=7)
+    # Desk surface along the bottom.
+    c.poly([(0, 812), (W, 812), (W, H), (0, H)], fill=DESK)
+    c.line([(0, 812), (W, 812)], fill=DESK_EDGE, width=8)
 
 
-def ell(d, box, **kw):
-    d.ellipse(sc(box), **kw)
+def draw_monitor(c):
+    # Stand first, then the bezel and glowing screen.
+    c.poly([(742, 600), (838, 600), (866, 700), (714, 700)],
+           fill=(44, 46, 60), outline=INK, width=6)
+    c.rrect([664, 688, 916, 722], 14, fill=(44, 46, 60), outline=INK, width=6)
+    c.rrect([512, 58, 992, 622], 26, fill=(36, 38, 54), outline=INK, width=8)
+    c.rrect([536, 84, 968, 596], 14, fill=SCREEN)
+    # Window title bar with the doomed document name.
+    c.rrect([536, 84, 968, 150], 14, fill=SCREEN_BAR)
+    c.rect([536, 128, 968, 150], fill=SCREEN_BAR)
+    for i, col in enumerate([(255, 96, 88), (255, 196, 64), (88, 214, 120)]):
+        c.circle(566 + i * 34, 117, 11, fill=col, outline=INK, width=3)
+    c.text((792, 117), "homework_FINAL_v9.docx", 24, fill=WHITE,
+           anchor="mm")
+    # The gibberish the cat typed, big enough to read as a thumbnail.
+    lines = [
+        ("asdf asdf asdf", INK, 46),
+        ("asdfghjkl asdf", INK, 46),
+        ("qwerty asdf asdf", INK, 42),
+        ("the dog did it", RED, 52),
+        ("woof woof woof", RED, 46),
+    ]
+    y = 196
+    for s, col, size in lines:
+        c.text((752, y), s, size, fill=col, anchor="mm")
+        y += 66
+    # Blinking-style cursor block after the last line.
+    c.rect([916, 452, 940, 492], fill=INK)
+    # Small paw-print "signature" in the corner of the document.
+    c.ellipse([574, 520, 616, 556], fill=GREY_DARK)
+    for dx, dy in [(-16, -22), (2, -30), (20, -22)]:
+        c.ellipse([595 + dx - 9, 538 + dy - 12, 595 + dx + 9, 538 + dy + 12],
+                  fill=GREY_DARK)
 
 
-def poly(d, pts, **kw):
-    d.polygon([(x * SS, y * SS) for x, y in pts], **kw)
+def draw_keyboard(c):
+    # Slightly trapezoidal keyboard the cat is parked on.
+    c.poly([(96, 806), (928, 806), (976, 972), (48, 972)],
+           fill=(58, 60, 78), outline=INK, width=9)
+    c.poly([(120, 826), (904, 826), (938, 950), (86, 950)],
+           fill=(76, 80, 102))
+    # Rows of chunky keys; a few are lit up where paws landed.
+    lit = {(0, 3), (1, 6), (2, 2), (2, 7), (0, 8)}
+    for row in range(3):
+        y = 838 + row * 38
+        for col in range(11):
+            x = 132 + col * 70 + row * 8
+            fill = YELLOW if (row, col) in lit else (228, 232, 244)
+            c.rrect([x, y, x + 56, y + 28], 7, fill=fill, outline=INK, width=4)
+    # Space bar.
+    c.rrect([332, 950 - 28, 692, 950], 8, fill=(228, 232, 244),
+            outline=INK, width=4)
 
 
-def line(d, pts, fill, width):
-    d.line([(x * SS, y * SS) for x, y in pts], fill=fill,
-           width=width * SS, joint="curve")
+def stripe(c, x, y, length, angle_deg, width=13):
+    a = math.radians(angle_deg)
+    c.line([(x, y), (x + length * math.cos(a), y + length * math.sin(a))],
+           fill=GREY_DARK, width=width)
 
 
-def arc(d, box, start, end, fill, width):
-    d.arc(sc(box), start, end, fill=fill, width=width * SS)
+def draw_cat(c):
+    cx = 372  # head centre x; the face is the thumbnail focus
+    # Tail curling out from behind the body, striped tip up.
+    c.line([(540, 760), (640, 742), (690, 664), (668, 584)],
+           fill=GREY, width=58, joint="curve")
+    c.line([(540, 760), (640, 742), (690, 664), (668, 584)],
+           fill=INK, width=64, joint="curve")
+    c.line([(540, 760), (640, 742), (690, 664), (668, 584)],
+           fill=GREY, width=50, joint="curve")
+    stripe(c, 668, 612, 34, 18, 12)
+    stripe(c, 684, 664, 34, 40, 12)
+
+    # Sitting body on the keyboard.
+    c.ellipse([cx - 205, 520, cx + 205, 880], fill=GREY, outline=INK, width=9)
+    c.ellipse([cx - 118, 612, cx + 118, 862], fill=CREAM)
+    for dx, ang in [(-168, 24), (168, 156), (-178, -8), (178, 188)]:
+        stripe(c, cx + dx, 668, 52, ang, 14)
+
+    # Ears, flattened a little in guilt, pink insides.
+    c.poly([(cx - 196, 300), (cx - 222, 108), (cx - 58, 196)],
+           fill=GREY, outline=INK, width=9)
+    c.poly([(cx + 196, 300), (cx + 222, 108), (cx + 58, 196)],
+           fill=GREY, outline=INK, width=9)
+    c.poly([(cx - 178, 262), (cx - 192, 152), (cx - 92, 206)], fill=PINK)
+    c.poly([(cx + 178, 262), (cx + 192, 152), (cx + 92, 206)], fill=PINK)
+
+    # Big round head.
+    c.ellipse([cx - 228, 168, cx + 228, 596], fill=GREY, outline=INK, width=10)
+    # Forehead tabby stripes.
+    for dx in (-84, -28, 28, 84):
+        stripe(c, cx + dx, 196, 58, 90, 15)
+    # Cheek stripes.
+    stripe(c, cx - 216, 392, 56, 14, 13)
+    stripe(c, cx - 208, 442, 52, -6, 13)
+    stripe(c, cx + 216, 392, 56, 166, 13)
+    stripe(c, cx + 208, 442, 52, 186, 13)
+    # Cream muzzle.
+    c.ellipse([cx - 128, 428, cx + 128, 574], fill=CREAM)
+
+    # Raised innocent eyebrows.
+    c.arc([cx - 168, 258, cx - 44, 340], 195, 335, fill=INK, width=11)
+    c.arc([cx + 44, 258, cx + 168, 340], 205, 345, fill=INK, width=11)
+
+    # Huge wide eyes glancing sideways, away from the evidence.
+    for ex in (cx - 104, cx + 104):
+        c.ellipse([ex - 62, 316, ex + 62, 452], fill=WHITE,
+                   outline=INK, width=8)
+        c.circle(ex + 26, 372, 27, fill=INK)
+        c.circle(ex + 35, 361, 9, fill=WHITE)
+        c.circle(ex + 16, 386, 5, fill=WHITE)
+
+    # Pink nose and the tiny shocked "o" mouth of denial.
+    c.poly([(cx - 26, 462), (cx + 26, 462), (cx, 490)], fill=PINK,
+           outline=INK, width=5)
+    c.ellipse([cx - 27, 504, cx + 27, 560], fill=(120, 44, 56),
+              outline=INK, width=7)
+    c.ellipse([cx - 15, 530, cx + 15, 554], fill=PINK)
+    # Blush cheeks.
+    c.ellipse([cx - 196, 452, cx - 126, 496], fill=(244, 140, 160, 150))
+    c.ellipse([cx + 126, 452, cx + 196, 496], fill=(244, 140, 160, 150))
+    # Whiskers.
+    for side in (-1, 1):
+        for dy, tilt in [(-16, -14), (6, 0), (28, 14)]:
+            c.line([(cx + side * 92, 486 + dy),
+                    (cx + side * 238, 486 + dy + tilt)],
+                   fill=INK, width=6)
+
+    # Sweat drops flying off: caught red-pawed.
+    for dx, dy, r in [(-262, 238, 30), (-292, 372, 24), (238, 138, 28)]:
+        x, y = cx + dx, dy
+        c.poly([(x, y - r * 1.5), (x - r * 0.72, y + r * 0.4),
+                (x + r * 0.72, y + r * 0.4)], fill=BLUE_DROP,
+               outline=INK, width=5)
+        c.circle(x, y + r * 0.42, r * 0.72, fill=BLUE_DROP, outline=INK,
+                 width=5)
+        c.circle(x - r * 0.25, y + r * 0.2, r * 0.2, fill=WHITE)
+
+    # Left arm raised in a shrug, paw pad showing.
+    c.line([(cx - 168, 648), (cx - 286, 540)], fill=INK, width=86,
+           joint="curve")
+    c.line([(cx - 168, 648), (cx - 286, 540)], fill=GREY, width=70,
+           joint="curve")
+    stripe(c, cx - 238, 576, 40, 128, 12)
+    px, py = cx - 302, 512
+    c.circle(px, py, 62, fill=GREY_LIGHT, outline=INK, width=9)
+    c.ellipse([px - 30, py - 2, px + 30, py + 44], fill=PINK,
+              outline=INK, width=5)
+    for dx, dy in [(-40, -30), (-14, -44), (14, -44), (40, -30)]:
+        c.circle(px + dx, py + dy, 15, fill=PINK, outline=INK, width=4)
+
+    # Right paw still planted squarely on the keys. Busted.
+    c.line([(cx + 158, 676), (cx + 252, 822)], fill=INK, width=90,
+           joint="curve")
+    c.line([(cx + 158, 676), (cx + 252, 822)], fill=GREY, width=74,
+           joint="curve")
+    stripe(c, cx + 206, 740, 44, 24, 12)
+    px, py = cx + 268, 856
+    c.ellipse([px - 78, py - 44, px + 78, py + 48], fill=GREY_LIGHT,
+              outline=INK, width=9)
+    for dx in (-46, -16, 16, 46):
+        c.line([(px + dx, py + 44), (px + dx, py + 14)], fill=INK, width=6)
+    # Little key-press burst marks around the planted paw.
+    for dx, dy in [(-104, -30), (104, -36), (88, 34)]:
+        x, y = px + dx, py + dy
+        c.line([(x - 18, y), (x + 18, y)], fill=YELLOW, width=9)
+        c.line([(x, y - 18), (x, y + 18)], fill=YELLOW, width=9)
 
 
-def text(d, xy, s, size, fill, anchor="la", stroke=0):
-    d.text((xy[0] * SS, xy[1] * SS), s, font=font(size), fill=fill,
-           anchor=anchor, stroke_width=stroke * SS, stroke_fill=fill)
+def draw_speech_bubble(c):
+    # Bubble top-left, tail pointing at the cat's mouth.
+    c.poly([(238, 168), (330, 150), (330, 300)], fill=WHITE)
+    c.ellipse([18, 26, 392, 196], fill=WHITE, outline=INK, width=9)
+    c.poly([(252, 172), (332, 158), (338, 292)], fill=WHITE)
+    c.line([(252, 172), (338, 292)], fill=INK, width=8)
+    c.line([(332, 158), (338, 292)], fill=INK, width=8)
+    c.text((205, 112), "who, me?", 74, fill=INK, anchor="mm")
 
 
-def gradient(img, top, bottom, y0=0, y1=H):
-    d = ImageDraw.Draw(img)
-    for y in range(y0, y1):
-        t = (y - y0) / max(1, y1 - y0)
-        c = tuple(int(top[i] + (bottom[i] - top[i]) * t) for i in range(3))
-        d.line([(0, y * SS), (W * SS, y * SS)], fill=c, width=SS)
+def draw_blamed_stamp(c):
+    # Rotated red stamp slapped across the monitor's lower corner.
+    stamp = Image.new("RGBA", (500 * S, 172 * S), (0, 0, 0, 0))
+    d = ImageDraw.Draw(stamp)
+    d.rounded_rectangle([14 * S, 14 * S, 486 * S, 158 * S], radius=24 * S,
+                        outline=RED + (255,), width=12 * S)
+    d.text((250 * S, 88 * S), "BLAMED!", font=font(92), fill=RED + (255,),
+           anchor="mm")
+    stamp = stamp.rotate(14, expand=True, resample=Image.BICUBIC)
+    c.img.paste(stamp, (int(496 * S), int(512 * S)), stamp)
 
 
-def draw_monitor(d, v):
-    # glow halo behind the monitor
-    for i, a in enumerate((26, 18, 12)):
-        glow = Image.new("RGBA", (W * SS, H * SS), (0, 0, 0, 0))
-        gd = ImageDraw.Draw(glow)
-        pad = 26 + i * 22
-        gd.rounded_rectangle(sc([70 - pad, 44 - pad, 954 + pad, 478 + pad]),
-                             radius=44 * SS, fill=(140, 220, 255, a))
-        yield glow
-    # bezel + screen
-    rr(d, [70, 44, 954, 478], 30, fill=(24, 26, 40), outline=INK, width=6 * SS)
-    rr(d, [98, 72, 926, 450], 16, fill=(214, 240, 255))
-    # title bar
-    rr(d, [98, 72, 926, 126], 16, fill=(58, 92, 140))
-    d.rectangle(sc([98, 104, 926, 126]), fill=(58, 92, 140))
-    for i, c in enumerate([(255, 95, 86), (255, 189, 46), (39, 201, 63)]):
-        ell(d, [120 + i * 40, 88, 146 + i * 40, 114], fill=c)
-    text(d, (512, 99), v["doc"], 30, (235, 245, 255), anchor="mm", stroke=1)
-    # gibberish the cat typed, big and glowing
-    y = 142
-    for i, s in enumerate(v["screen"]):
-        col = (30, 70, 120) if i % 2 == 0 else (90, 60, 160)
-        x = 392 if (v.get("speech") and i < 2) else 128
-        text(d, (x, y), s, 44, col, stroke=1)
-        y += 56
-    # blinking cursor block after last line
-    d.rectangle(sc([128, y + 2, 156, y + 44]), fill=(30, 70, 120))
-    # warning banner the cat caused
-    if v.get("banner"):
-        rr(d, [636, 386, 906, 438], 12, fill=(214, 48, 49), outline=INK,
-           width=4 * SS)
-        text(d, (771, 412), v["banner"], 26, (255, 255, 255), anchor="mm",
-             stroke=1)
-    # monitor stand (mostly hidden behind the cat)
-    poly(d, [(462, 478), (562, 478), (596, 540), (428, 540)], fill=(24, 26, 40))
-
-
-def draw_keyboard(d, v):
-    # desk
-    d.rectangle(sc([0, 742, W, H]), fill=v["desk"])
-    # keyboard slab in slight perspective
-    poly(d, [(52, 768), (972, 768), (1006, 1006), (18, 1006)],
-         fill=(44, 46, 66), outline=INK, width=6 * SS)
-    rows = [(786, 40), (836, 46), (890, 52)]
-    letters = ["QWERTYUIOP", "ASDFGHJKL;", "ZXCVBNM,./"]
-    for r, (y, kh) in enumerate(rows):
-        n = 10
-        kw = 84
-        x0 = 512 - (n * kw + (n - 1) * 8) / 2 + (r * 22)
-        for i in range(n):
-            x = x0 + i * (kw + 8)
-            pressed = (r == 2 and i == 8) or (r == 1 and i == 1)
-            fill = (255, 209, 60) if pressed else (232, 236, 248)
-            rr(d, [x, y, x + kw, y + kh], 9, fill=fill, outline=INK,
-               width=3 * SS)
-            text(d, (x + kw / 2, y + kh / 2), letters[r][i], 26, (60, 64, 92),
-                 anchor="mm", stroke=1)
-    # spacebar
-    rr(d, [330, 952, 694, 996], 10, fill=(232, 236, 248), outline=INK,
-       width=3 * SS)
-    text(d, (512, 974), "SPACE", 22, (120, 126, 150), anchor="mm", stroke=1)
-    # spark bursts where paws mash keys
-    for cx, cy in [(838, 916), (196, 862)]:
-        for ang in range(0, 360, 45):
-            x1 = cx + 34 * math.cos(math.radians(ang))
-            y1 = cy + 34 * math.sin(math.radians(ang))
-            x2 = cx + 52 * math.cos(math.radians(ang))
-            y2 = cy + 52 * math.sin(math.radians(ang))
-            line(d, [(x1, y1), (x2, y2)], (255, 170, 40), 7)
-
-
-def bezier(p0, p1, p2, p3, n=40):
-    pts = []
-    for i in range(n + 1):
-        t = i / n
-        x = ((1 - t) ** 3 * p0[0] + 3 * (1 - t) ** 2 * t * p1[0]
-             + 3 * (1 - t) * t * t * p2[0] + t ** 3 * p3[0])
-        y = ((1 - t) ** 3 * p0[1] + 3 * (1 - t) ** 2 * t * p1[1]
-             + 3 * (1 - t) * t * t * p2[1] + t ** 3 * p3[1])
-        pts.append((x, y))
-    return pts
-
-
-def draw_tail(d, v):
-    pts = bezier((720, 920), (910, 980), (968, 880), (884, 824))
-    for i, (x, y) in enumerate(pts):
-        r = 34 - i * 0.25
-        col = v["dark"] if (i // 6) % 2 else v["fur"]
-        ell(d, [x - r, y - r, x + r, y + r], fill=col)
-    # tail tip lands right on the keyboard's corner keys
-    ell(d, [848, 788, 920, 860], fill=v["cream"], outline=INK, width=5 * SS)
-
-
-def draw_cat(d, v):
-    fur, dark, cream = v["fur"], v["dark"], v["cream"]
-    hs = v.get("head_scale", 1.0)
-    # body sitting squarely on the middle keys
-    ell(d, [262, 672, 762, 1030], fill=fur, outline=INK, width=7 * SS)
-    ell(d, [372, 790, 652, 1030], fill=cream)
-    if v.get("calico"):
-        ell(d, [300, 730, 470, 900], fill=(60, 56, 70))
-        ell(d, [580, 700, 740, 850], fill=(245, 150, 60))
-    if v.get("stripes"):
-        for x in (330, 660):
-            arc(d, [x, 730, x + 90, 900], 300, 60, dark, 13)
-    # hind feet splayed on the front row
-    for cx in (268, 756):
-        ell(d, [cx - 78, 936, cx + 78, 1016], fill=fur, outline=INK, width=6 * SS)
-        for dx in (-34, 0, 34):
-            line(d, [(cx + dx, 952), (cx + dx, 982)], INK, 6)
-    # ears (one flattened in the caught-red-pawed variants)
-    flat = v.get("flat_ear")
-    ear_l = [(306, 452), (322, 252), (478, 362)]
-    ear_r = [(718, 452), (702, 252), (546, 362)]
-    if flat == "right":
-        ear_r = [(718, 452), (800, 330), (560, 348)]
-    if flat == "left":
-        ear_l = [(306, 452), (224, 330), (464, 348)]
-    for ear in (ear_l, ear_r):
-        poly(d, ear, fill=fur, outline=INK, width=7 * SS)
-        cx = sum(p[0] for p in ear) / 3
-        cy = sum(p[1] for p in ear) / 3
-        inner = [(cx + (p[0] - cx) * 0.52, cy + (p[1] - cy) * 0.52) for p in ear]
-        poly(d, inner, fill=(255, 168, 184))
-    # big close-up head
-    hw, hh = 258 * hs, 222 * hs
-    ell(d, [512 - hw, 548 - hh, 512 + hw, 548 + hh], fill=fur, outline=INK,
-        width=7 * SS)
-    if v.get("calico"):
-        ell(d, [560, 350, 740, 520], fill=(245, 150, 60))
-        ell(d, [290, 420, 430, 580], fill=(60, 56, 70))
-    if v.get("stripes"):
-        for dx in (-70, 0, 70):
-            line(d, [(512 + dx, 548 - hh + 16), (512 + dx, 548 - hh + 78)],
-                 dark, 15)
-        for sgn in (-1, 1):
-            line(d, [(512 + sgn * (hw - 14), 520), (512 + sgn * (hw - 84), 540)],
-                 dark, 13)
-            line(d, [(512 + sgn * (hw - 22), 600), (512 + sgn * (hw - 92), 606)],
-                 dark, 13)
-    # cream muzzle
-    ell(d, [392, 592, 632, 742], fill=cream)
-    # huge innocent eyes, pupils slid away from the crime
-    look = v.get("look", (-26, -14))
-    for cx in (412, 612):
-        ell(d, [cx - 58, 478, cx + 58, 606], fill=(255, 255, 255),
-            outline=INK, width=6 * SS)
-        px, py = cx + look[0], 542 + look[1]
-        ell(d, [px - 30, py - 38, px + 30, py + 38], fill=v["eyes"])
-        ell(d, [px - 14, py - 24, px + 14, py + 24], fill=(18, 16, 24))
-        ell(d, [px - 16, py - 30, px + 2, py - 12], fill=(255, 255, 255))
-        ell(d, [px + 6, py + 8, px + 18, py + 20], fill=(255, 255, 255))
-    # raised brows: pure innocence
-    arc(d, [344, 428, 480, 512], 195, 330, INK, 11)
-    arc(d, [544, 428, 680, 512], 210, 345, INK, 11)
-    # nose + mouth
-    poly(d, [(488, 624), (536, 624), (512, 652)], fill=(244, 110, 140),
-         outline=INK, width=4 * SS)
-    mouth = v.get("mouth", "o")
-    if mouth == "o":
-        ell(d, [494, 664, 530, 704], fill=(120, 44, 58), outline=INK, width=5 * SS)
-        ell(d, [502, 684, 522, 700], fill=(255, 140, 160))
-    elif mouth == "w":
-        arc(d, [452, 640, 512, 700], 15, 165, INK, 8)
-        arc(d, [512, 640, 572, 700], 15, 165, INK, 8)
-    else:  # flat, tight-lipped denial
-        line(d, [(466, 684), (558, 684)], INK, 9)
-        line(d, [(466, 684), (452, 672)], INK, 8)
-        line(d, [(558, 684), (572, 672)], INK, 8)
-    # whiskers
-    for sgn in (-1, 1):
-        for dy, tilt in ((-16, -26), (8, 0), (32, 26)):
-            line(d, [(512 + sgn * 92, 646 + dy),
-                     (512 + sgn * 252, 646 + dy + tilt)], (255, 255, 255), 6)
-    # blush
-    for cx in (330, 694):
-        ell(d, [cx - 44, 614, cx + 44, 662], fill=(255, 150, 150))
-
-
-def draw_paws(d, v):
-    fur, cream = v["fur"], v["cream"]
-    # one paw raised in a shrug, pads to the viewer: "not me"
-    line(d, [(318, 800), (216, 668)], fur, 74)
-    line(d, [(318, 800), (216, 668)], INK, 82)
-    line(d, [(318, 800), (216, 668)], fur, 66)
-    ell(d, [146, 566, 282, 702], fill=fur, outline=INK, width=7 * SS)
-    ell(d, [182, 622, 246, 682], fill=(255, 168, 184))
-    for cx, cy in [(176, 596), (214, 582), (252, 596)]:
-        ell(d, [cx - 17, cy - 21, cx + 17, cy + 21], fill=(255, 168, 184),
-            outline=INK, width=3 * SS)
-    # the other paw still planted on the keys, mashing them
-    line(d, [(706, 812), (828, 896)], INK, 86)
-    line(d, [(706, 812), (828, 896)], fur, 70)
-    ell(d, [754, 836, 904, 972], fill=fur, outline=INK, width=7 * SS)
-    ell(d, [792, 872, 866, 938], fill=cream)
-    for dx in (-44, 0, 44):
-        line(d, [(829 + dx, 852), (829 + dx, 888)], INK, 7)
-
-
-def draw_extras(img, d, v):
-    if v.get("halo"):
-        layer = Image.new("RGBA", (420 * SS, 160 * SS), (0, 0, 0, 0))
-        ld = ImageDraw.Draw(layer)
-        ld.ellipse(sc([30, 42, 390, 118]), outline=(255, 205, 60, 255),
-                   width=17 * SS)
-        layer = layer.rotate(13, resample=Image.BICUBIC, expand=True)
-        img.alpha_composite(layer, (int(512 * SS - layer.width / 2),
-                                    int(238 * SS - layer.height / 2)))
-    if v.get("sweat"):
-        for cx, cy, s in [(238, 470, 1.0), (792, 430, 0.8), (820, 540, 0.6)]:
-            pts = [(cx, cy - 44 * s), (cx + 26 * s, cy + 18 * s),
-                   (cx - 26 * s, cy + 18 * s)]
-            poly(d, pts, fill=(110, 200, 255), outline=INK, width=4 * SS)
-            ell(d, [cx - 26 * s, cy - 8 * s, cx + 26 * s, cy + 38 * s],
-                fill=(110, 200, 255), outline=INK, width=4 * SS)
-    if v.get("shake"):
-        for sgn in (-1, 1):
-            for dy in (-110, 0, 110):
-                x = 512 + sgn * 292
-                line(d, [(x, 548 + dy - 34), (x + sgn * 34, 548 + dy),
-                         (x, 548 + dy + 34)], (255, 255, 255), 10)
-    if v.get("speech"):
-        poly(d, [(286, 218), (398, 452), (216, 238)], fill=(255, 255, 255),
-             outline=INK, width=5 * SS)
-        rr(d, [26, 104, 356, 240], 42, fill=(255, 255, 255), outline=INK,
-           width=6 * SS)
-        text(d, (191, 172), v["speech"], v.get("speech_size", 58), INK,
-             anchor="mm", stroke=2)
-
-
-VARIANTS = {
-    1: dict(  # orange tabby, tilted halo, "who, me?", deleting files
-        fur=(245, 150, 60), dark=(199, 102, 32), cream=(255, 236, 205),
-        eyes=(52, 140, 84), stripes=True, halo=True, sweat=True,
-        speech="who, me?", mouth="o", look=(-26, -16),
-        bg=((24, 34, 64), (16, 60, 74)), desk=(86, 58, 44),
-        doc="important_document.docx",
-        screen=["asdfghjkl;;;;", "qwertyuiop[]", "zzzzzzzzzzzz"],
-        banner="DELETING 99%!"),
-    2: dict(  # black cat, no caption, huge sideways eyes, flat ear
-        fur=(56, 56, 72), dark=(34, 34, 46), cream=(214, 214, 230),
-        eyes=(120, 220, 110), flat_ear="right", mouth="flat",
-        look=(-32, -6), head_scale=1.06,
-        bg=((30, 26, 58), (52, 30, 78)), desk=(64, 48, 72),
-        doc="untitled - do not touch",
-        screen=["lkjhgfdsa!!!", "pppppppppppp", "0987654321;;"],
-        banner="SENT TO ALL!"),
-    3: dict(  # grey cat, sweat, the screen blames the dog
-        fur=(158, 166, 184), dark=(112, 120, 140), cream=(240, 244, 252),
-        eyes=(70, 130, 220), stripes=True, sweat=True, mouth="w",
-        look=(28, -18),
-        bg=((18, 52, 60), (24, 84, 80)), desk=(74, 62, 48),
-        doc="homework_FINAL_v9.docx",
-        screen=["asdf asdf asdf", "the dog did it", "woof woof woof"],
-        banner=None),
-    4: dict(  # orange tabby under interrogation spotlight, no speech
-        fur=(245, 150, 60), dark=(199, 102, 32), cream=(255, 236, 205),
-        eyes=(52, 140, 84), stripes=True, sweat=True, flat_ear="left",
-        mouth="o", look=(0, -30), spotlight=True,
-        bg=((12, 14, 30), (26, 28, 52)), desk=(52, 40, 36),
-        doc="tax_returns_2026.xlsx",
-        screen=[";;;;;;;;;;;;", "asdfghjkl;;;", "enter enter enter"],
-        banner="FORMULA GONE!"),
-    5: dict(  # white cat, halo, tiny speech, sleepy gibberish
-        fur=(246, 244, 240), dark=(206, 202, 196), cream=(255, 255, 255),
-        eyes=(90, 170, 230), halo=True, mouth="w", look=(-24, 10),
-        speech="never touched it", speech_size=40,
-        bg=((38, 30, 76), (20, 70, 96)), desk=(92, 66, 50),
-        doc="presentation.key",
-        screen=["zzzzzzzzzzzz", "mnbvcxzlkjhg", "slide 47 of 47"],
-        banner="LIVE NOW!"),
-    6: dict(  # calico, head-shake denial, "not me!"
-        fur=(250, 246, 238), dark=(200, 190, 178), cream=(255, 255, 255),
-        eyes=(220, 150, 40), calico=True, shake=True, sweat=True,
-        speech="not me!", mouth="o", look=(26, -14),
-        bg=((52, 26, 64), (84, 36, 70)), desk=(70, 50, 58),
-        doc="wedding_photos.zip",
-        screen=["qazwsxedcrfv", "tgbyhnujmik,", "ol.p;/[']]]]]"],
-        banner="UPLOADING 99%"),
-    7: dict(  # hybrid: dog-blame twist + "who, me?" + caught face
-        fur=(158, 166, 184), dark=(112, 120, 140), cream=(240, 244, 252),
-        eyes=(70, 130, 220), stripes=True, sweat=True,
-        speech="who, me?", mouth="o", look=(-28, -16),
-        bg=((18, 52, 60), (24, 84, 80)), desk=(74, 62, 48),
-        doc="homework_FINAL_v9.docx",
-        screen=["asdf asdf asdf", "the dog did it", "woof woof woof"],
-        banner="BLAMED!"),
-}
-
-FINAL = 7
-
-
-def render(variant):
-    v = VARIANTS[variant]
-    img = Image.new("RGBA", (W * SS, H * SS), v["bg"][0] + (255,))
-    gradient(img, v["bg"][0], v["bg"][1])
-    d = ImageDraw.Draw(img)
-    if v.get("spotlight"):
-        cone = Image.new("RGBA", (W * SS, H * SS), (0, 0, 0, 0))
-        cd = ImageDraw.Draw(cone)
-        cd.polygon([(x * SS, y * SS) for x, y in
-                    [(512, -40), (120, 1024), (904, 1024)]],
-                   fill=(255, 240, 190, 70))
-        img.alpha_composite(cone)
-        d = ImageDraw.Draw(img)
-    for glow in draw_monitor(d, v):
-        img.alpha_composite(glow)
-        d = ImageDraw.Draw(img)
-    draw_keyboard(d, v)
-    draw_tail(d, v)
-    draw_cat(d, v)
-    draw_paws(d, v)
-    draw_extras(img, d, v)
-    out = img.convert("RGB").resize((W, H), Image.LANCZOS)
-    return out
-
-
-def main(argv):
-    variant = FINAL
-    path = "/output/entry.png"
-    if len(argv) > 1:
-        variant = int(argv[1])
-    if len(argv) > 2:
-        path = argv[2]
-    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-    render(variant).save(path, "PNG", optimize=True)
-    return 0
+def main():
+    c = Canvas()
+    draw_background(c)
+    draw_monitor(c)
+    draw_keyboard(c)
+    draw_cat(c)
+    draw_speech_bubble(c)
+    draw_blamed_stamp(c)
+    out = c.img.resize((W, H), Image.LANCZOS)
+    os.makedirs("/output", exist_ok=True)
+    out.save("/output/entry.png", optimize=True)
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv))
+    main()
